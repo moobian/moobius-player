@@ -7,7 +7,7 @@
   <summary>A Nautilus-inspired offline music player for GNOME.</summary>
   <description>
     <p>
-      Moobius is an offline music player inspired by GNOME Files (Nautilus) using GTK 4 and Libadwaita 1.10.
+      Moobius is an offline music player inspired by GNOME Files (Nautilus) and is designed to blend into the natural GNOME experience.
     </p>
     <ul>
       <li>GNOME Nautilus-style interface</li>
@@ -51,7 +51,11 @@
     <screenshot>
       <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-search-02-album-grid.png</image>
       <caption>Search bar: local and native search only, in Albums grid view.</caption>
-    </screenshot>   
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/moobian/moobius-player/refs/heads/main/screenshots/moobius-mini-player.png</image>
+      <caption>Mini-player: minimal and blends into the GNOME experience.</caption>
+    </screenshot>     
   </screenshots>
 
   <launchable type="desktop-id">io.github.moobius.Player.desktop</launchable>
@@ -59,9 +63,9 @@
     <mediatype>audio/mpeg</mediatype>
   </provides>
   <releases>
-    <release version="2.1.9.2" date="2026-12-16">
+    <release version="3.0.0" date="2026-12-20">
       <description>
-        <p>This release adds a mini-player - use keyboard shortcut Ctrl + M to launch or exit the mini-player without interuption to the playing track.</p>
+        <p>This release adds a mini-player - use keyboard shortcut Ctrl + M to launch or exit the mini-player, as well as UI refinements and performance optimisations.</p>
       </description>
     </release>
   </releases>
