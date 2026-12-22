@@ -6,7 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("PangoCairo", "1.0")
 
-from gi.repository import Gtk, Adw, Gio, GLib, GObject, Gdk, Pango, PangoCairo
+from gi.repository import Gtk, Adw, Gio, GLib, GObject, Gdk, Graphene, Pango, PangoCairo
 from .library import (
     Track,
     scan_paths_for_mp3,
@@ -18,6 +18,7 @@ from .library import (
     set_texture_cache_limit,
     GRID_TEXTURE_CACHE,
     DEFAULT_TEXTURE_CACHE,
+    clear_metadata_cache,
     load_playlists,
     save_playlists,
 )
@@ -729,8 +730,10 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         menu_btn = Gtk.MenuButton(icon_name="open-menu-symbolic", tooltip_text="Main Menu")
         menu = Gio.Menu()
-        menu.append("Open MP3 or FLAC files…", "win.open-files")
-        menu.append("Open Music Folder…", "win.open-folder")
+        menu.append("Add Music files", "win.open-files")
+        menu.append("Add Music folder", "win.open-folder")
+        menu.append("Remove from Moobius Library", "win.remove-from-library")
+        menu.append("Clear Moobius Library", "win.clear-library")
         menu.append("Mini Player", "win.mini-player")
         menu.append("About Moobius", "app.about")
         menu.append("Quit", "app.quit")
@@ -1043,6 +1046,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.artist_list_scrolled.add_css_class("list-scrolled-window")
         self.artist_list_scrolled.set_child(self.artist_list_view)
         self.content_stack.add_named(self.artist_list_scrolled, "artist_list")
+        self._setup_drag_and_drop()
+        self._setup_context_menus()
 
         content_toolbar.set_content(self.content_stack)
 
@@ -1618,6 +1623,14 @@ class MoobiusWindow(Adw.ApplicationWindow):
         mini_player_act = Gio.SimpleAction.new("mini-player", None)
         mini_player_act.connect("activate", lambda *_: self.open_mini_player())
         self.add_action(mini_player_act)
+
+        remove_lib_act = Gio.SimpleAction.new("remove-from-library", None)
+        remove_lib_act.connect("activate", lambda *_: self._remove_selected_from_library())
+        self.add_action(remove_lib_act)
+
+        clear_lib_act = Gio.SimpleAction.new("clear-library", None)
+        clear_lib_act.connect("activate", lambda *_: self._prompt_clear_library())
+        self.add_action(clear_lib_act)
 
         self.sort_act = Gio.SimpleAction.new("sort", GLib.VariantType.new("s"))
         self.sort_act.connect("activate", self._on_sort_action)
@@ -2701,6 +2714,198 @@ class MoobiusWindow(Adw.ApplicationWindow):
         )
         mini.present()
         self.close()
+
+    def _setup_drag_and_drop(self):
+        drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop_target.connect("drop", self._on_files_dropped)
+        self.content_stack.add_controller(drop_target)
+
+    def _collect_dropped_paths(self, value) -> List[str]:
+        paths: List[str] = []
+        if value is None:
+            return paths
+        files = getattr(value, "get_files", lambda: None)()
+        if files is not None:
+            for f in files:
+                p = f.get_path() if hasattr(f, "get_path") else None
+                if p:
+                    paths.append(p)
+        elif isinstance(value, (list, tuple)):
+            for f in value:
+                p = f.get_path() if hasattr(f, "get_path") else (str(f) if f else None)
+                if p:
+                    paths.append(p)
+        return paths
+
+    def _on_files_dropped(self, _target, value, _x: float, _y: float) -> bool:
+        paths = self._collect_dropped_paths(value)
+        if not paths:
+            return False
+        self.import_paths(paths, persist=True, background=True)
+        return True
+
+    def _setup_context_menus(self):
+        self._item_ctx_menu = Gio.Menu()
+        self._item_ctx_menu.append("Remove from Moobius Library", "win.remove-from-library")
+        self._item_ctx_popover = Gtk.PopoverMenu.new_from_model(self._item_ctx_menu)
+        self._item_ctx_popover.set_has_arrow(False)
+
+        self._item_ctx_popover.set_parent(self.content_stack)
+
+        for widget in (self.column_view, self.album_grid_view, self.album_detail_listbox):
+            gesture = Gtk.GestureClick.new()
+            gesture.set_button(Gdk.BUTTON_SECONDARY)
+            gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            gesture.connect("pressed", self._on_item_right_click, widget)
+            widget.add_controller(gesture)
+
+    def _on_item_right_click(self, gesture, _n_press, x: float, y: float, source_widget: Gtk.Widget):
+        if source_widget is self.column_view and y <= 36:
+            return
+        if source_widget is self.album_grid_view:
+            picked = self.album_grid_view.pick(x, y, Gtk.PickFlags.DEFAULT)
+            w = picked
+            idx = 0
+            while w is not None and w is not self.album_grid_view:
+                parent = w.get_parent()
+                if parent is self.album_grid_view:
+                    child = self.album_grid_view.get_first_child()
+                    i = 0
+                    while child is not None:
+                        if child is w:
+                            self.album_grid_selection.set_selected(i)
+                            break
+                        child = child.get_next_sibling()
+                        i += 1
+                    break
+                w = parent
+        elif source_widget is self.album_detail_listbox:
+            row = self.album_detail_listbox.get_row_at_y(int(y))
+            if row is not None:
+                self.album_detail_listbox.select_row(row)
+
+        pt = Graphene.Point()
+        pt.x = x
+        pt.y = y
+        ok, out_pt = source_widget.compute_point(self.content_stack, pt)
+        if ok:
+            sx, sy = out_pt.x, out_pt.y
+        else:
+            sx, sy = x, y
+        rect = Gdk.Rectangle()
+        rect.x = int(sx)
+        rect.y = int(sy)
+        rect.width = 1
+        rect.height = 1
+        self._item_ctx_popover.set_pointing_to(rect)
+        self._item_ctx_popover.popup()
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def _selected_album_grid_item(self) -> Optional[AlbumGridItem]:
+        if self.content_stack.get_visible_child_name() != "album_grid":
+            return None
+        pos = self.album_grid_selection.get_selected()
+        if pos != Gtk.INVALID_LIST_POSITION and pos < self.album_grid_model.get_n_items():
+            return self.album_grid_model.get_item(pos)
+        return None
+
+    def _selected_album_detail_track(self) -> Optional[Track]:
+        if self.content_stack.get_visible_child_name() != "album_detail":
+            return None
+        row = self.album_detail_listbox.get_selected_row()
+        if row is not None:
+            idx = getattr(row, "track_index", -1)
+            if 0 <= idx < len(self._displayed_tracks):
+                return self._displayed_tracks[idx]
+        return None
+
+    def _remove_selected_from_library(self):
+        album_item = self._selected_album_grid_item()
+        if album_item is not None:
+            paths_to_remove = {t.path for t in album_item.tracks}
+            if not paths_to_remove:
+                paths_to_remove = {
+                    t.path for t in self.tracks
+                    if t.artist == album_item.artist and t.album == album_item.album
+                }
+            if paths_to_remove:
+                self._remove_paths_from_library(paths_to_remove)
+            return
+
+        detail_track = self._selected_album_detail_track()
+        if detail_track is not None:
+            self._remove_paths_from_library({detail_track.path})
+            return
+
+        track = self._get_selected_track()
+        if track is not None:
+            self._remove_paths_from_library({track.path})
+
+    def _remove_paths_from_library(self, paths_to_remove: Set[str]):
+        if not paths_to_remove:
+            return
+        with self._scan_lock:
+            self.tracks = [t for t in self.tracks if t.path not in paths_to_remove]
+            self._track_path_set = {t.path for t in self.tracks}
+            populate_album_track_totals(self.tracks)
+
+        self.queue = [t for t in self.queue if t.path not in paths_to_remove]
+        if self.active_track_path in paths_to_remove:
+            self.player.stop()
+            self.active_track_path = None
+            self.np_title_lbl.set_label("No Track Playing")
+            self.np_sub_lbl.set_label("Select an MP3 to start listening")
+            self.np_picture.set_paintable(None)
+            self.np_fallback_icon.set_visible(True)
+            self.np_status_badge.set_visible(False)
+
+        changed_pl = False
+        for name, plist in self.playlists.items():
+            filtered = [p for p in plist if p not in paths_to_remove]
+            if len(filtered) != len(plist):
+                self.playlists[name] = filtered
+                changed_pl = True
+        if changed_pl:
+            self._save_playlists_now()
+
+        clear_texture_cache()
+        self._refresh_view()
+
+    def _prompt_clear_library(self):
+        dialog = Adw.MessageDialog(
+            transient_for=self,
+            heading="Clear Moobius Library?",
+            body="This removes all scanned tracks from the library and clears the metadata cache. Your audio files on disk are not deleted.",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("clear", "Clear Library")
+        dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+
+        def _on_resp(_d, resp_id: str):
+            if resp_id == "clear":
+                self._clear_library_now()
+
+        dialog.connect("response", _on_resp)
+        dialog.present()
+
+    def _clear_library_now(self):
+        self.player.stop()
+        with self._scan_lock:
+            self.tracks.clear()
+            self._track_path_set.clear()
+        self.queue.clear()
+        self.queue_index = -1
+        self.active_track_path = None
+        self._displayed_tracks.clear()
+        clear_metadata_cache()
+        clear_texture_cache()
+        self.np_title_lbl.set_label("No Track Playing")
+        self.np_sub_lbl.set_label("Select an MP3 to start listening")
+        self.np_picture.set_paintable(None)
+        self.np_fallback_icon.set_visible(True)
+        self.np_status_badge.set_visible(False)
+        self._refresh_view()
 
     def _on_close_request(self, *_args):
         w, h = self.get_default_size()

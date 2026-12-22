@@ -242,6 +242,15 @@ def save_metadata_cache(cache: dict) -> None:
         pass
 
 
+def clear_metadata_cache() -> None:
+    cf = _cache_file_path()
+    try:
+        if cf.is_file():
+            cf.unlink()
+    except Exception:
+        pass
+
+
 def clear_texture_cache() -> None:
     if _texture_cache:
         _texture_cache.clear()
