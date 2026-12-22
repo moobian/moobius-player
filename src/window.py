@@ -19,6 +19,8 @@ from .library import (
     GRID_TEXTURE_CACHE,
     DEFAULT_TEXTURE_CACHE,
     clear_metadata_cache,
+    is_library_cleared,
+    set_library_cleared,
     load_playlists,
     save_playlists,
 )
@@ -918,7 +920,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # Shared Virtualized ListStore Model
         self.model = Gio.ListStore.new(RowItem)
-        self.selection_model = Gtk.SingleSelection.new(self.model)
+        self.selection_model = Gtk.MultiSelection.new(self.model)
 
         # Ultra-Compact List View: Gtk.ColumnView with sticky headers, horizontal column drag, no vertical column lines
         self.column_view = Gtk.ColumnView.new(self.selection_model)
@@ -967,7 +969,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # --- ALBUMS GRID VIEW (128x128 cards, no column headers) ---
         self.album_grid_model = Gio.ListStore.new(AlbumGridItem)
-        self.album_grid_selection = Gtk.SingleSelection.new(self.album_grid_model)
+        self.album_grid_selection = Gtk.MultiSelection.new(self.album_grid_model)
         grid_factory = Gtk.SignalListItemFactory()
         grid_factory.connect("setup", self._on_album_grid_setup)
         grid_factory.connect("bind", self._on_album_grid_bind)
@@ -1022,7 +1024,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         right_tracks_scrolled = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
         self.album_detail_listbox = Gtk.ListBox()
-        self.album_detail_listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.album_detail_listbox.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
         self.album_detail_listbox.add_css_class("album-detail-track-list")
         self.album_detail_listbox.connect("row-activated", self._on_album_detail_row_activated)
         right_tracks_scrolled.set_child(self.album_detail_listbox)
@@ -1624,13 +1626,14 @@ class MoobiusWindow(Adw.ApplicationWindow):
         mini_player_act.connect("activate", lambda *_: self.open_mini_player())
         self.add_action(mini_player_act)
 
-        remove_lib_act = Gio.SimpleAction.new("remove-from-library", None)
-        remove_lib_act.connect("activate", lambda *_: self._remove_selected_from_library())
-        self.add_action(remove_lib_act)
+        self._remove_lib_act = Gio.SimpleAction.new("remove-from-library", None)
+        self._remove_lib_act.connect("activate", lambda *_: self._remove_selected_from_library())
+        self.add_action(self._remove_lib_act)
 
-        clear_lib_act = Gio.SimpleAction.new("clear-library", None)
-        clear_lib_act.connect("activate", lambda *_: self._prompt_clear_library())
-        self.add_action(clear_lib_act)
+        self._clear_lib_act = Gio.SimpleAction.new("clear-library", None)
+        self._clear_lib_act.connect("activate", lambda *_: self._prompt_clear_library())
+        self.add_action(self._clear_lib_act)
+        self._update_library_menu_sensitivity()
 
         self.sort_act = Gio.SimpleAction.new("sort", GLib.VariantType.new("s"))
         self.sort_act.connect("activate", self._on_sort_action)
@@ -1658,6 +1661,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
             app.set_accels_for_action("win.mini-player", ["<Primary>m"])
 
     def _schedule_initial_library_load(self) -> bool:
+        if is_library_cleared():
+            return False
         saved = list(self.settings.get_strv("music-folders"))
         default_dir = get_default_music_dir()
         if default_dir and default_dir not in saved:
@@ -1681,6 +1686,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
     def import_paths(self, paths: List[str], persist: bool = True, background: bool = False):
         if persist:
+            set_library_cleared(False)
             saved = set(self.settings.get_strv("music-folders"))
             for p in paths:
                 saved.add(p)
@@ -1959,13 +1965,23 @@ class MoobiusWindow(Adw.ApplicationWindow):
         dialog.connect("response", _on_resp)
         dialog.present()
 
+    def _get_selected_tracks(self) -> List[Track]:
+        tracks: List[Track] = []
+        bitset = self.selection_model.get_selection()
+        if bitset is None or bitset.is_empty():
+            return tracks
+        n_items = self.model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item: RowItem = self.model.get_item(pos)
+                if item and item.track and not item.is_folder:
+                    tracks.append(item.track)
+        return tracks
+
     def _get_selected_track(self) -> Optional[Track]:
-        pos = self.selection_model.get_selected()
-        if pos != Gtk.INVALID_LIST_POSITION and pos < self.model.get_n_items():
-            item: RowItem = self.model.get_item(pos)
-            if item and item.track and not item.is_folder:
-                return item.track
-        return None
+        selected = self._get_selected_tracks()
+        return selected[0] if selected else None
 
     def _prompt_add_selected_to_playlist(self):
         track = self._get_selected_track()
@@ -2163,7 +2179,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         for i in range(self.album_grid_model.get_n_items()):
             item: AlbumGridItem = self.album_grid_model.get_item(i)
             if item.playback_state != "none":
-                self.album_grid_selection.set_selected(i)
+                self.album_grid_selection.select_item(i, True)
                 break
         return False
 
@@ -2367,6 +2383,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         return False
 
     def _refresh_view(self):
+        self._update_library_menu_sensitivity()
         if self.section != "songs":
             self._save_all_songs_scroll_position()
         self._sync_sort_controls_sensitivity()
@@ -2621,7 +2638,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             self.np_fallback_icon.set_visible(True)
 
     def _on_player_state_changed(self, _player, is_playing: bool):
-        self.play_btn.set_icon_name(self._playback_state_icon(is_playing))
+        self.play_btn.set_icon_name("media-playback-pause-symbolic" if is_playing else "media-playback-start-symbolic")
         if self.player.current_track:
             self.active_track_path = self.player.current_track.path
             self._update_now_playing_badge()
@@ -2666,7 +2683,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.repeat_track_btn.set_active(self.repeat_mode == "track")
         self.shuffle_btn.set_active(self.shuffle_enabled)
         self.vol_scale.set_value(self.settings.get_double("volume"))
-        self.play_btn.set_icon_name(self._playback_state_icon(self.player.is_playing))
+        self.play_btn.set_icon_name("media-playback-pause-symbolic" if self.player.is_playing else "media-playback-start-symbolic")
         track = self.player.current_track
         if track is None and self.active_track_path:
             track = self._tracks_by_path().get(self.active_track_path)
@@ -2747,6 +2764,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def _setup_context_menus(self):
         self._item_ctx_menu = Gio.Menu()
         self._item_ctx_menu.append("Remove from Moobius Library", "win.remove-from-library")
+        self._item_ctx_menu.append("Clear Moobius Library", "win.clear-library")
         self._item_ctx_popover = Gtk.PopoverMenu.new_from_model(self._item_ctx_menu)
         self._item_ctx_popover.set_has_arrow(False)
 
@@ -2773,7 +2791,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
                     i = 0
                     while child is not None:
                         if child is w:
-                            self.album_grid_selection.set_selected(i)
+                            if not self.album_grid_selection.is_selected(i):
+                                self.album_grid_selection.select_item(i, True)
                             break
                         child = child.get_next_sibling()
                         i += 1
@@ -2781,7 +2800,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
                 w = parent
         elif source_widget is self.album_detail_listbox:
             row = self.album_detail_listbox.get_row_at_y(int(y))
-            if row is not None:
+            if row is not None and row not in self.album_detail_listbox.get_selected_rows():
+                self.album_detail_listbox.unselect_all()
                 self.album_detail_listbox.select_row(row)
 
         pt = Graphene.Point()
@@ -2801,45 +2821,71 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self._item_ctx_popover.popup()
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
-    def _selected_album_grid_item(self) -> Optional[AlbumGridItem]:
-        if self.content_stack.get_visible_child_name() != "album_grid":
-            return None
-        pos = self.album_grid_selection.get_selected()
-        if pos != Gtk.INVALID_LIST_POSITION and pos < self.album_grid_model.get_n_items():
-            return self.album_grid_model.get_item(pos)
-        return None
+    def _update_library_menu_sensitivity(self):
+        has_tracks = bool(self.tracks)
+        if hasattr(self, "_remove_lib_act"):
+            self._remove_lib_act.set_enabled(has_tracks)
+        if hasattr(self, "_clear_lib_act"):
+            self._clear_lib_act.set_enabled(has_tracks)
 
-    def _selected_album_detail_track(self) -> Optional[Track]:
+    def _selected_album_grid_items(self) -> List[AlbumGridItem]:
+        if self.content_stack.get_visible_child_name() != "album_grid":
+            return []
+        items: List[AlbumGridItem] = []
+        bitset = self.album_grid_selection.get_selection()
+        if bitset is None or bitset.is_empty():
+            return items
+        n_items = self.album_grid_model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item = self.album_grid_model.get_item(pos)
+                if item is not None:
+                    items.append(item)
+        return items
+
+    def _selected_album_grid_item(self) -> Optional[AlbumGridItem]:
+        items = self._selected_album_grid_items()
+        return items[0] if items else None
+
+    def _selected_album_detail_tracks(self) -> List[Track]:
         if self.content_stack.get_visible_child_name() != "album_detail":
-            return None
-        row = self.album_detail_listbox.get_selected_row()
-        if row is not None:
+            return []
+        tracks: List[Track] = []
+        for row in self.album_detail_listbox.get_selected_rows():
             idx = getattr(row, "track_index", -1)
             if 0 <= idx < len(self._displayed_tracks):
-                return self._displayed_tracks[idx]
-        return None
+                tracks.append(self._displayed_tracks[idx])
+        return tracks
+
+    def _selected_album_detail_track(self) -> Optional[Track]:
+        tracks = self._selected_album_detail_tracks()
+        return tracks[0] if tracks else None
 
     def _remove_selected_from_library(self):
-        album_item = self._selected_album_grid_item()
-        if album_item is not None:
-            paths_to_remove = {t.path for t in album_item.tracks}
-            if not paths_to_remove:
-                paths_to_remove = {
-                    t.path for t in self.tracks
-                    if t.artist == album_item.artist and t.album == album_item.album
-                }
+        album_items = self._selected_album_grid_items()
+        if album_items:
+            paths_to_remove: Set[str] = set()
+            for album_item in album_items:
+                if album_item.tracks:
+                    paths_to_remove.update(t.path for t in album_item.tracks)
+                else:
+                    paths_to_remove.update(
+                        t.path for t in self.tracks
+                        if t.artist == album_item.artist and t.album == album_item.album
+                    )
             if paths_to_remove:
                 self._remove_paths_from_library(paths_to_remove)
             return
 
-        detail_track = self._selected_album_detail_track()
-        if detail_track is not None:
-            self._remove_paths_from_library({detail_track.path})
+        detail_tracks = self._selected_album_detail_tracks()
+        if detail_tracks:
+            self._remove_paths_from_library({t.path for t in detail_tracks})
             return
 
-        track = self._get_selected_track()
-        if track is not None:
-            self._remove_paths_from_library({track.path})
+        selected_tracks = self._get_selected_tracks()
+        if selected_tracks:
+            self._remove_paths_from_library({t.path for t in selected_tracks})
 
     def _remove_paths_from_library(self, paths_to_remove: Set[str]):
         if not paths_to_remove:
@@ -2898,6 +2944,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.queue_index = -1
         self.active_track_path = None
         self._displayed_tracks.clear()
+        set_library_cleared(True)
+        self.settings.set_strv("music-folders", [])
         clear_metadata_cache()
         clear_texture_cache()
         self.np_title_lbl.set_label("No Track Playing")

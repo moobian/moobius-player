@@ -1,5 +1,10 @@
 # Changelog
 
+## v47 (Multi-Selection, Empty Library Menu State & Context Menu Clear)
+- **Multi-Selection (`src/window.py`):** Switched `selection_model` and `album_grid_selection` to `Gtk.MultiSelection`, and `album_detail_listbox` to `Gtk.SelectionMode.MULTIPLE`, enabling Nautilus-style Shift-click range selection and Ctrl-click toggle selection across tracks and albums.
+- **Empty Library Menu State (`src/window.py`):** Disabled `Remove from Moobius Library` and `Clear Moobius Library` whenever the library is empty via `_update_library_menu_sensitivity()`.
+- **Right-Click Context Menu (`src/window.py`):** Added `Clear Moobius Library` (`win.clear-library`) and preserved multi-selection when right-clicking an already-selected item.
+
 ## v46 (Library Menu Updates, Drag-and-Drop Import & Remove from Library)
 - **Hamburger Menu Updates (`src/window.py`):** Renamed `Open MP3 or FLAC files…` to `Add Music files` and `Open Music Folder…` to `Add Music folder`, and added `Remove from Moobius Library` and `Clear Moobius Library` actions.
 - **Drag-and-Drop Import (`src/window.py`):** Added `Gtk.DropTarget` (`Gdk.FileList`) support to import dropped MP3/FLAC files and folders.

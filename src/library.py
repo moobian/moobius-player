@@ -251,6 +251,30 @@ def clear_metadata_cache() -> None:
         pass
 
 
+def _cleared_flag_path() -> Path:
+    data_root = GLib.get_user_data_dir() or os.path.expanduser("~/.local/share")
+    return Path(data_root) / "moobius" / ".library_cleared"
+
+
+def is_library_cleared() -> bool:
+    try:
+        return _cleared_flag_path().is_file()
+    except Exception:
+        return False
+
+
+def set_library_cleared(cleared: bool) -> None:
+    fp = _cleared_flag_path()
+    try:
+        if cleared:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_text("1", encoding="utf-8")
+        elif fp.is_file():
+            fp.unlink()
+    except Exception:
+        pass
+
+
 def clear_texture_cache() -> None:
     if _texture_cache:
         _texture_cache.clear()
