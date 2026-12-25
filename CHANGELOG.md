@@ -1,6 +1,7 @@
 # Changelog
 
 ## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
+- **Startup Scan (`src/window.py`):** Disabled the XDG Music directory fallback in `_schedule_initial_library_load()` so only folders in `music-folders` are loaded on startup.
 - **Mini-Player Spacebar Play/Pause (`src/window.py`):** Added a `space` shortcut in `MiniPlayerWindow` to toggle play/pause and updated the play/pause button tooltip to `Play / Pause (Space)`.
 - **Select All (`src/window.py`):** Added `win.select-all` bound to `Ctrl+A` (`<Primary>a`) to select all songs, albums, artists, or album-detail rows in the active view.
 - **Artist Multi-Selection & Removal (`src/window.py`):** Switched `artist_list_selection` to `Gtk.MultiSelection`, added right-click context menu support for artists, and updated `_remove_selected_from_library()` to remove selected artists' tracks.

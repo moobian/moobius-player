@@ -1675,9 +1675,6 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if is_library_cleared():
             return False
         saved = list(self.settings.get_strv("music-folders"))
-        default_dir = get_default_music_dir()
-        if default_dir and default_dir not in saved:
-            saved.append(default_dir)
         if saved:
             self.import_paths(saved, persist=False, background=True)
         return False
