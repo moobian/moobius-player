@@ -1,3 +1,4 @@
+import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 import gc
 import threading
@@ -22,7 +23,9 @@ from .library import (
     is_library_cleared,
     set_library_cleared,
     save_library_state,
+    save_library_state_with_exclusions,
     load_library_state,
+    load_library_state_with_exclusions,
     clear_library_state,
     load_playlists,
     save_playlists,
@@ -672,6 +675,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self._syncing_nav = False
         self._syncing_sorter = False
         self._scan_lock = threading.Lock()
+        self._excluded_paths: Set[str] = set()
         self._switching_to_mini_player = False
 
         self.section = "songs"
@@ -1677,7 +1681,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def _schedule_initial_library_load(self) -> bool:
         if is_library_cleared():
             return False
-        restored = load_library_state()
+        restored, excluded = load_library_state_with_exclusions()
+        self._excluded_paths = set(excluded)
         if restored:
             with self._scan_lock:
                 self.tracks = restored
@@ -1694,6 +1699,8 @@ class MoobiusWindow(Adw.ApplicationWindow):
         added = False
         with self._scan_lock:
             for t in batch:
+                if t.path in self._excluded_paths:
+                    continue
                 if t.path not in self._track_path_set:
                     self._track_path_set.add(t.path)
                     self.tracks.append(t)
@@ -1706,6 +1713,12 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def import_paths(self, paths: List[str], persist: bool = True, background: bool = False):
         if persist:
             set_library_cleared(False)
+            for p in paths:
+                if os.path.isfile(p):
+                    self._excluded_paths.discard(p)
+                elif os.path.isdir(p):
+                    prefix = p.rstrip("/") + "/"
+                    self._excluded_paths = {ep for ep in self._excluded_paths if not ep.startswith(prefix)}
             saved = set(self.settings.get_strv("music-folders"))
             for p in paths:
                 saved.add(p)
@@ -2958,6 +2971,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         if not paths_to_remove:
             return
         with self._scan_lock:
+            self._excluded_paths.update(paths_to_remove)
             self.tracks = [t for t in self.tracks if t.path not in paths_to_remove]
             self._track_path_set = {t.path for t in self.tracks}
             populate_album_track_totals(self.tracks)
@@ -3011,6 +3025,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.queue_index = -1
         self.active_track_path = None
         self._displayed_tracks.clear()
+        self._excluded_paths.clear()
         set_library_cleared(True)
         self.settings.set_strv("music-folders", [])
         clear_library_state()
@@ -3034,7 +3049,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
                 tracks_snapshot = list(self.tracks)
             if tracks_snapshot:
                 set_library_cleared(False)
-                save_library_state(tracks_snapshot)
+                save_library_state_with_exclusions(tracks_snapshot, self._excluded_paths)
             else:
                 clear_library_state()
                 set_library_cleared(True)
