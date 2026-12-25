@@ -237,7 +237,9 @@ def save_metadata_cache(cache: dict) -> None:
     cf = _cache_file_path()
     try:
         cf.parent.mkdir(parents=True, exist_ok=True)
-        cf.write_text(json.dumps(cache, separators=(",", ":")), encoding="utf-8")
+        existing = load_metadata_cache()
+        existing.update(cache)
+        cf.write_text(json.dumps(existing, separators=(",", ":")), encoding="utf-8")
     except Exception:
         pass
 
