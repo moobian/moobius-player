@@ -1,5 +1,10 @@
 # Changelog
 
+## v48 (Mini-Player Spacebar Toggle, Ctrl+A Select All & Artist Multi-Selection)
+- **Mini-Player Spacebar Play/Pause (`src/window.py`):** Added a `space` shortcut in `MiniPlayerWindow` to toggle play/pause and updated the play/pause button tooltip to `Play / Pause (Space)`.
+- **Select All (`src/window.py`):** Added `win.select-all` bound to `Ctrl+A` (`<Primary>a`) to select all songs, albums, artists, or album-detail rows in the active view.
+- **Artist Multi-Selection & Removal (`src/window.py`):** Switched `artist_list_selection` to `Gtk.MultiSelection`, added right-click context menu support for artists, and updated `_remove_selected_from_library()` to remove selected artists' tracks.
+
 ## v47 (Multi-Selection, Empty Library Menu State & Context Menu Clear)
 - **Multi-Selection (`src/window.py`):** Switched `selection_model` and `album_grid_selection` to `Gtk.MultiSelection`, and `album_detail_listbox` to `Gtk.SelectionMode.MULTIPLE`, enabling Nautilus-style Shift-click range selection and Ctrl-click toggle selection across tracks and albums.
 - **Empty Library Menu State (`src/window.py`):** Disabled `Remove from Moobius Library` and `Clear Moobius Library` whenever the library is empty via `_update_library_menu_sensitivity()`.

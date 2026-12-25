@@ -272,7 +272,7 @@ class MiniPlayerWindow(Gtk.Window):
         self.prev_btn.connect("clicked", lambda *_: self.play_previous())
 
         init_icon = "media-playback-pause-symbolic" if self.player.is_playing else "media-playback-start-symbolic"
-        self.play_btn = Gtk.Button(icon_name=init_icon, tooltip_text="Play / Pause")
+        self.play_btn = Gtk.Button(icon_name=init_icon, tooltip_text="Play / Pause (Space)")
         self.play_btn.add_css_class("suggested-action")
         self.play_btn.add_css_class("circular")
         self.play_btn.add_css_class("mini-player-play-btn")
@@ -434,6 +434,12 @@ class MiniPlayerWindow(Gtk.Window):
             Gtk.Shortcut.new(
                 Gtk.ShortcutTrigger.parse_string("<Primary>m"),
                 Gtk.CallbackAction.new(lambda *_: (self.close(), True)[1]),
+            )
+        )
+        shortcut_ctrl.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string("space"),
+                Gtk.CallbackAction.new(lambda *_: (self.player.toggle_play_pause(), True)[1]),
             )
         )
         self.add_controller(shortcut_ctrl)
@@ -1034,7 +1040,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         # --- ARTIST MEDIUM LIST VIEW (No column headers, sorted by artist name) ---
         self.artist_list_model = Gio.ListStore.new(ArtistListItem)
-        self.artist_list_selection = Gtk.SingleSelection.new(self.artist_list_model)
+        self.artist_list_selection = Gtk.MultiSelection.new(self.artist_list_model)
         artist_factory = Gtk.SignalListItemFactory()
         artist_factory.connect("setup", self._on_artist_list_setup)
         artist_factory.connect("bind", self._on_artist_list_bind)
@@ -1635,6 +1641,10 @@ class MoobiusWindow(Adw.ApplicationWindow):
         self.add_action(self._clear_lib_act)
         self._update_library_menu_sensitivity()
 
+        select_all_act = Gio.SimpleAction.new("select-all", None)
+        select_all_act.connect("activate", lambda *_: self._select_all_in_current_view())
+        self.add_action(select_all_act)
+
         self.sort_act = Gio.SimpleAction.new("sort", GLib.VariantType.new("s"))
         self.sort_act.connect("activate", self._on_sort_action)
         self.add_action(self.sort_act)
@@ -1659,6 +1669,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
             app.set_accels_for_action("win.open-files", ["<Primary>o"])
             app.set_accels_for_action("win.focus-search", ["<Primary>f"])
             app.set_accels_for_action("win.mini-player", ["<Primary>m"])
+            app.set_accels_for_action("win.select-all", ["<Primary>a"])
 
     def _schedule_initial_library_load(self) -> bool:
         if is_library_cleared():
@@ -2770,7 +2781,7 @@ class MoobiusWindow(Adw.ApplicationWindow):
 
         self._item_ctx_popover.set_parent(self.content_stack)
 
-        for widget in (self.column_view, self.album_grid_view, self.album_detail_listbox):
+        for widget in (self.column_view, self.album_grid_view, self.artist_list_view, self.album_detail_listbox):
             gesture = Gtk.GestureClick.new()
             gesture.set_button(Gdk.BUTTON_SECONDARY)
             gesture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -2780,19 +2791,23 @@ class MoobiusWindow(Adw.ApplicationWindow):
     def _on_item_right_click(self, gesture, _n_press, x: float, y: float, source_widget: Gtk.Widget):
         if source_widget is self.column_view and y <= 36:
             return
-        if source_widget is self.album_grid_view:
-            picked = self.album_grid_view.pick(x, y, Gtk.PickFlags.DEFAULT)
+        if source_widget in (self.album_grid_view, self.artist_list_view):
+            sel_model = (
+                self.album_grid_selection
+                if source_widget is self.album_grid_view
+                else self.artist_list_selection
+            )
+            picked = source_widget.pick(x, y, Gtk.PickFlags.DEFAULT)
             w = picked
-            idx = 0
-            while w is not None and w is not self.album_grid_view:
+            while w is not None and w is not source_widget:
                 parent = w.get_parent()
-                if parent is self.album_grid_view:
-                    child = self.album_grid_view.get_first_child()
+                if parent is source_widget:
+                    child = source_widget.get_first_child()
                     i = 0
                     while child is not None:
                         if child is w:
-                            if not self.album_grid_selection.is_selected(i):
-                                self.album_grid_selection.select_item(i, True)
+                            if not sel_model.is_selected(i):
+                                sel_model.select_item(i, True)
                             break
                         child = child.get_next_sibling()
                         i += 1
@@ -2862,7 +2877,51 @@ class MoobiusWindow(Adw.ApplicationWindow):
         tracks = self._selected_album_detail_tracks()
         return tracks[0] if tracks else None
 
+    def _select_all_in_current_view(self):
+        view = self.content_stack.get_visible_child_name()
+        if view == "album_grid":
+            n = self.album_grid_model.get_n_items()
+            if n > 0:
+                self.album_grid_selection.select_all()
+        elif view == "artist_list":
+            n = self.artist_list_model.get_n_items()
+            if n > 0:
+                self.artist_list_selection.select_all()
+        elif view == "album_detail":
+            self.album_detail_listbox.select_all()
+        else:
+            n = self.model.get_n_items()
+            if n > 0:
+                self.selection_model.select_all()
+
+    def _selected_artist_list_items(self) -> List[ArtistListItem]:
+        if self.content_stack.get_visible_child_name() != "artist_list":
+            return []
+        items: List[ArtistListItem] = []
+        bitset = self.artist_list_selection.get_selection()
+        if bitset is None or bitset.is_empty():
+            return items
+        n_items = self.artist_list_model.get_n_items()
+        for idx in range(bitset.get_size()):
+            pos = bitset.get_nth(idx)
+            if 0 <= pos < n_items:
+                item = self.artist_list_model.get_item(pos)
+                if item is not None:
+                    items.append(item)
+        return items
+
     def _remove_selected_from_library(self):
+        artist_items = self._selected_artist_list_items()
+        if artist_items:
+            selected_artists = {a.artist for a in artist_items}
+            paths_to_remove = {
+                t.path for t in self.tracks
+                if t.artist in selected_artists
+            }
+            if paths_to_remove:
+                self._remove_paths_from_library(paths_to_remove)
+            return
+
         album_items = self._selected_album_grid_items()
         if album_items:
             paths_to_remove: Set[str] = set()
